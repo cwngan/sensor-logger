@@ -13,9 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -27,6 +24,7 @@ import java.util.Date
 @Composable
 fun SensorScreen(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
     val readings by viewModel.readings.collectAsState()
+    val telnetResponse by viewModel.telnetResponse.collectAsState()
 
     Column(
         modifier = modifier
@@ -43,15 +41,26 @@ fun SensorScreen(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(onClick = {
-                viewModel.startMotionSensor()
-            }) {
+            Button(onClick = { viewModel.startMotionSensor() }) {
                 Text("Restart capturing")
             }
             Button(onClick = viewModel::stopMotionSensor) {
                 Text("Stop capturing")
             }
         }
+
+        Button(
+            onClick = { viewModel.pingLocalTelnetServer() },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Ping localhost:12345")
+        }
+
+        Text(
+            text = if (telnetResponse.isBlank()) "No response yet" else telnetResponse,
+            style = MaterialTheme.typography.bodyLarge
+        )
+
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(readings.asReversed()) { reading ->
                 ReadingRow(reading)

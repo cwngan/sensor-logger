@@ -41,7 +41,7 @@ class MotionSensorManager @Inject constructor(
         sensorManager.registerListener(
             accelerometerListener,
             accelerometer,
-            SensorManager.SENSOR_DELAY_NORMAL,
+            SensorManager.SENSOR_DELAY_GAME,
             Handler(thread.looper)
         )
     }
