@@ -17,7 +17,7 @@ class TelnetClient(
     var host: String = "localhost",
     var port: Int = 23,
     private val connectionTimeoutMs: Int = 5_000,
-    private val readTimeoutMs: Int = 2_000
+    private val readTimeoutMs: Int = 100
 ) {
     @Volatile
     private var socket: Socket? = null

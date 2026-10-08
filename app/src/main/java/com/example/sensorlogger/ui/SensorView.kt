@@ -22,7 +22,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun SensorScreen(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
+fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
     val readings by viewModel.readings.collectAsState()
     val telnetResponse by viewModel.telnetResponse.collectAsState()
 

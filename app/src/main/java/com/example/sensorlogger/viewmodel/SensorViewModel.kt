@@ -1,5 +1,6 @@
 package com.example.sensorlogger.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.sensorlogger.data.SensorReading
@@ -23,33 +24,42 @@ class SensorViewModel @Inject constructor(
     private val _telnetResponse = MutableStateFlow("")
     val telnetResponse: StateFlow<String> = _telnetResponse.asStateFlow()
 
+    var telnetClient: TelnetClient
+
+    init {
+        val host = "localhost"
+        val port = 12345
+        telnetClient = TelnetClient(host, port)
+        viewModelScope.launch {
+            if (!telnetClient.connect()) {
+                Log.e("SensorViewModel", "Failed to connect to $host:$port")
+            }
+            telnetClient.readResponse()
+            telnetClient.sendCommandAndRead("auth $AUTH_TOKEN")
+        }
+    }
+
     fun startMotionSensor() {
         repository.clearReadings()
-        motionSensorManager.start()
+        viewModelScope.launch {
+            motionSensorManager.start()
+            motionSensorManager.startStreaming(telnetClient)
+        }
     }
 
     fun stopMotionSensor() {
-        motionSensorManager.stop()
+        viewModelScope.launch {
+            motionSensorManager.stop()
+        }
     }
 
     fun pingLocalTelnetServer() {
         viewModelScope.launch {
-            val host = "localhost"
-            val port = 12345
-            val client = TelnetClient(host, port)
             val response = try {
-                if (!client.connect()) {
-                    "Failed to connect to $host:$port"
-                } else {
-                    client.readResponse()
-                    client.sendCommandAndRead("auth $AUTH_TOKEN")
-                    val res = client.sendCommandAndRead("ping")
-                    client.sendCommandAndRead("exit")
-
-                    res
-                }
-            } finally {
-                client.disconnect()
+                telnetClient.sendCommandAndRead("ping")
+            } catch (e: Exception) {
+                Log.e("SensorViewModel", "Error occurred while pinging local telnet server", e)
+                ""
             }
 
             _telnetResponse.value = response
@@ -57,8 +67,7 @@ class SensorViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        motionSensorManager.stop()
-        super.onCleared()
+        stopMotionSensor()
     }
 
     companion object {

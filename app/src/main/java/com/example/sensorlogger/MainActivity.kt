@@ -7,7 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import dagger.hilt.android.AndroidEntryPoint
 import com.example.sensorlogger.ui.theme.SensorLoggerTheme
-import com.example.sensorlogger.ui.SensorScreen
+import com.example.sensorlogger.ui.SensorView
 import com.example.sensorlogger.viewmodel.SensorViewModel
 
 @AndroidEntryPoint
@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             SensorLoggerTheme {
-                SensorScreen(viewModel)
+                SensorView(viewModel)
             }
         }
     }
