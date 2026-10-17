@@ -16,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.example.sensorlogger.data.SensorReading
 import com.example.sensorlogger.viewmodel.SensorViewModel
 import java.text.DateFormat
 import java.util.Date
@@ -25,6 +24,11 @@ import java.util.Date
 fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
     val readings by viewModel.readings.collectAsState()
     val telnetResponse by viewModel.telnetResponse.collectAsState()
+    val readingCountsBySecond = readings
+        .groupingBy { (it.timestamp / 1000L) * 1000L }
+        .eachCount()
+        .toList()
+        .sortedByDescending { it.first }
 
     Column(
         modifier = modifier
@@ -37,6 +41,7 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.headlineMedium
         )
         Text(text = "${readings.size} readings logged")
+        Text(text = "Readings per second")
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -62,19 +67,19 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
         )
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(readings.asReversed()) { reading ->
-                ReadingRow(reading)
+            items(readingCountsBySecond) { (secondTimestamp, count) ->
+                ReadingCountRow(secondTimestamp = secondTimestamp, count = count)
             }
         }
     }
 }
 
 @Composable
-private fun ReadingRow(reading: SensorReading) {
+private fun ReadingCountRow(secondTimestamp: Long, count: Int) {
     Text(
         text = "${
-            DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(reading.timestamp))
-        }: ${reading.value}",
+            DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(secondTimestamp))
+        }: $count readings",
         modifier = Modifier.fillMaxWidth()
     )
 }
