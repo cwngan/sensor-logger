@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package com.example.test;
+
+option java_package = "com.example.sensorlogger";
+
+message SensorLogHeader {
+  fixed64 session_id = 1;
+  string device_name = 2;
+  uint64 started_at = 3;
+  uint32 schema_version = 4;
+}
+
+enum SensorType {
+  SENSOR_TYPE_UNSPECIFIED = 0;
+  SENSOR_TYPE_ACCELERATION = 1;
+  SENSOR_TYPE_GYROSCOPE = 2;
+  SENSOR_TYPE_MAGNETIC_FIELD = 3;
+}
+
+message SensorLogEntry {
+  SensorType sensor = 1;
+  repeated double values = 2;
+  uint64 timestamp = 3;
+}
+
+message SensorLogRecord {
+  oneof record {
+    SensorLogHeader header = 1;
+    SensorLogEntry entry = 2;
+  }
+}
+
+message SensorLogFile {
+  repeated SensorLogRecord records = 1;
+}

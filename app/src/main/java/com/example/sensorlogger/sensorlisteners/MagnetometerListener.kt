@@ -6,6 +6,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Handler
 import android.os.HandlerThread
+import com.example.sensorlogger.data.SensorLogBuffer
 import com.example.sensorlogger.data.SensorReading
 import com.example.sensorlogger.telnet.TelnetClient
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,7 @@ class MagnetometerListener @Inject constructor(
     val readings: StateFlow<List<SensorReading>> = _readings
     private val magnetometer = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
     private var workerThread: HandlerThread? = null
+    private var sensorLogBuffer: SensorLogBuffer? = null
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var job: Job? = null
@@ -35,12 +37,13 @@ class MagnetometerListener @Inject constructor(
         _readings.value = emptyList()
     }
 
-    suspend fun start() {
+    suspend fun start(sensorLogBuffer: SensorLogBuffer) {
         if (magnetometer == null) {
             error("Magnetometer is not available on this device")
         }
 
         stop()
+        this.sensorLogBuffer = sensorLogBuffer
 
         val thread = HandlerThread("magnetometer-thread")
         thread.start()
@@ -59,6 +62,7 @@ class MagnetometerListener @Inject constructor(
 
         workerThread?.quitSafely()
         workerThread = null
+        sensorLogBuffer = null
 
         withContext(Dispatchers.IO) {
             job?.cancelAndJoin()
@@ -66,31 +70,37 @@ class MagnetometerListener @Inject constructor(
     }
 
     fun startStreaming(telnetClient: TelnetClient) {
+        job?.cancel()
         job = scope.launch {
             readings.collect {
                 if (it.isEmpty()) return@collect
                 telnetClient.sendCommandAndRead(
-                    "sensor set magnetic-field " + it.last().value.joinToString(
-                        ":"
-                    )
+                    "sensor set magnetic-field " + it.last().value.joinToString(":")
                 )
             }
         }
     }
 
-
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-
+    fun stopStreaming() {
+        job?.cancel()
+        job = null
     }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null) return
 
-        _readings.update {
-            it + SensorReading(
-                timestamp = System.currentTimeMillis(),
-                value = event.values.toList()
-            )
-        }
+        val sensorReading = SensorReading(
+            timestamp = System.currentTimeMillis(),
+            value = event.values.toList()
+        )
+
+        _readings.update { it + sensorReading }
+
+        sensorLogBuffer?.recordEntry(
+            values = event.values,
+            timestamp = event.timestamp
+        )
     }
 }
