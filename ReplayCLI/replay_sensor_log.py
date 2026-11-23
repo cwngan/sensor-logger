@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Replay SensorLogger protobuf exports to its TCP text-command endpoint."""
+"""Replay SensorLogger protobuf exports into Android Emulator sensors."""
 
 from __future__ import annotations
 
 import argparse
 import math
-import os
-import socket
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Iterable
 
+from google.protobuf.empty_pb2 import Empty
 from google.protobuf.message import DecodeError
 from tqdm import tqdm
 
@@ -21,13 +20,16 @@ try:
 except ImportError:  # Support running this file directly as a CLI.
     import sensor_log_pb2
 
-
-SENSOR_COMMANDS = {
+SENSOR_TARGETS = {
+    1: "ACCELERATION",
+    2: "GYROSCOPE",
+    3: "MAGNETIC_FIELD",
+}
+SENSOR_NAMES = {
     1: "acceleration",
     2: "gyroscope",
-    3: "magnetic-field",
+    3: "magnetic field",
 }
-OK_LINE = b"OK"
 
 
 class ReplayError(ValueError):
@@ -40,21 +42,36 @@ class Entry:
     values: tuple[float, ...]
     timestamp: int
 
-    @property
-    def command(self) -> str:
-        return SENSOR_COMMANDS[self.sensor]
-
-
 def _entry_from_record(record: sensor_log_pb2.SensorLogRecord) -> Entry:
     entry = record.entry
     sensor = entry.sensor
-    if sensor not in SENSOR_COMMANDS:
+    if sensor not in SENSOR_TARGETS:
         raise ReplayError(f"Unsupported or missing sensor enum: {sensor}")
-    if not entry.values:
-        raise ReplayError("SensorLogEntry has no values")
+    if len(entry.values) != 3:
+        raise ReplayError(
+            f"{SENSOR_NAMES[sensor]} entry must contain exactly three axis values"
+        )
     if any(not math.isfinite(value) for value in entry.values):
         raise ReplayError("SensorLogEntry contains a non-finite value")
     return Entry(sensor, tuple(entry.values), entry.timestamp)
+
+
+def build_sensor_request(entry: Entry, controller_pb2):
+    """Map a log entry to the request type bundled with aemu-grpc."""
+    target_name = SENSOR_TARGETS.get(entry.sensor)
+    if target_name is None:
+        raise ReplayError(f"Unsupported sensor enum: {entry.sensor}")
+    if len(entry.values) != 3:
+        raise ReplayError(
+            f"{SENSOR_NAMES[entry.sensor]} entry must contain exactly three axis values"
+        )
+    if any(not math.isfinite(value) for value in entry.values):
+        raise ReplayError("SensorLogEntry contains a non-finite value")
+
+    request_type = controller_pb2.SensorValue
+    request = request_type(target=getattr(request_type, target_name))
+    request.value.data.extend(float(value) for value in entry.values)
+    return request
 
 
 def decode_stream(stream: BinaryIO, source: str = "input") -> list[Entry]:
@@ -64,7 +81,10 @@ def decode_stream(stream: BinaryIO, source: str = "input") -> list[Entry]:
         raise ReplayError(f"{source}: file is empty")
 
     sensor_log_file = sensor_log_pb2.SensorLogFile()
-    sensor_log_file.ParseFromString(data)
+    try:
+        sensor_log_file.ParseFromString(data)
+    except DecodeError as exc:
+        raise ReplayError(f"{source}: malformed SensorLogFile protobuf: {exc}") from exc
 
     entries: list[Entry] = []
     try:
@@ -95,46 +115,43 @@ def load_entries(paths: Iterable[Path]) -> list[Entry]:
     return sorted(entries, key=lambda item: item.timestamp)
 
 
-class ResponseReader:
-    def __init__(self, sock: socket.socket):
-        self.sock = sock
-        self.buffer = bytearray()
+def _load_aemu_components():
+    try:
+        import grpc
+        from aemu.discovery.emulator_discovery import EmulatorDiscovery
+        from aemu.proto import emulator_controller_pb2
+        from aemu.proto.emulator_controller_pb2_grpc import EmulatorControllerStub
+    except ImportError as exc:
+        raise ReplayError(
+            "aemu-grpc dependencies are missing; install them with "
+            "`python -m pip install -r requirements.txt`"
+        ) from exc
+    return grpc, EmulatorDiscovery, emulator_controller_pb2, EmulatorControllerStub
 
-    def read_ok(self, timeout: float, *, require_ok: bool) -> None:
-        """Read through a line whose trimmed contents are OK, matching the app."""
-        deadline = time.monotonic() + timeout
-        other_lines = bytearray()
-        while time.monotonic() < deadline:
-            if b"\n" in self.buffer:
-                line, _, tail = self.buffer.partition(b"\n")
-                self.buffer = bytearray(tail)
-                if line.strip(b"\r\t ") == OK_LINE:
-                    return
-                other_lines.extend(line + b"\n")
-                continue
-            self.sock.settimeout(max(0.001, deadline - time.monotonic()))
-            try:
-                chunk = self.sock.recv(4096)
-            except socket.timeout:
-                break
-            if not chunk:
-                break
-            self.buffer.extend(chunk)
-        if require_ok:
-            detail = other_lines.decode("utf-8", errors="replace").strip()
-            suffix = f": {detail}" if detail else ""
-            raise ReplayError(
-                f"Timed out waiting for server OK response{suffix}"
-            )
+
+def _select_emulator(discovery, selector: str | None):
+    emulators = list(discovery.emulators())
+    if selector:
+        for emulator in emulators:
+            if emulator.name() == selector or str(emulator.pid()) == selector:
+                return emulator
+        available = ", ".join(sorted(emulator.name() for emulator in emulators)) or "none"
+        raise ReplayError(f"Emulator {selector!r} was not discovered (available: {available})")
+    if not emulators:
+        raise ReplayError("No running Android emulators were discovered")
+    if len(emulators) > 1:
+        available = ", ".join(sorted(emulator.name() for emulator in emulators))
+        raise ReplayError(
+            f"Multiple emulators found; select one with --emulator (available: {available})"
+        )
+    return emulators[0]
 
 
 def replay(
     entries: list[Entry],
-    host: str,
-    port: int,
-    token: str,
-    speed: float,
+    speed: float = 1.0,
     timeout: float = 5.0,
+    emulator_selector: str | None = None,
 ) -> int:
     if not entries:
         raise ReplayError("No sensor entries to replay")
@@ -143,66 +160,81 @@ def replay(
         raise ReplayError(
             "Replay speed must be a finite number greater than zero"
         )
-    if not token:
-        raise ReplayError(
-            "An auth token is required (use --token or SENSOR_LOG_TOKEN)"
-        )
 
-    with socket.create_connection((host, port), timeout=timeout) as sock:
-        sock.settimeout(timeout)
-        responses = ResponseReader(sock)
-        # The Android client drains an optional server greeting before auth.
-        responses.read_ok(min(timeout, 0.25), require_ok=False)
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ReplayError("RPC timeout must be a finite number greater than zero")
 
-        def send(command: str) -> None:
-            sock.sendall(command.encode("utf-8") + b"\r\n")
-            responses.read_ok(timeout, require_ok=True)
+    grpc, EmulatorDiscovery, controller_pb2, EmulatorControllerStub = _load_aemu_components()
+    emulator = _select_emulator(EmulatorDiscovery(), emulator_selector)
+    channel = emulator.get_grpc_channel([("grpc.enable_retries", 0)])
+    stub = EmulatorControllerStub(channel)
+    try:
+        try:
+            stub.getStatus(Empty(), timeout=timeout)
+        except grpc.RpcError as exc:
+            raise ReplayError(f"Emulator status check failed: {_grpc_error(exc)}") from exc
 
-        send(f"auth {token}")
         replay_started = time.monotonic()
         first_timestamp = entries[0].timestamp
-        with tqdm(
-            total=len(entries),
-            desc="Replaying",
-            unit="entry",
-            bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} "
-            "[elapsed={elapsed} remaining={remaining}]{postfix}",
-        ) as progress:
-            progress.set_postfix_str(f"{len(entries)} left")
-            for entry in entries:
-                delay = max(
-                    0.0,
-                    (entry.timestamp - first_timestamp) / 1_000_000_000 / speed,
-                )
-                remaining = replay_started + delay - time.monotonic()
-                if remaining > 0:
-                    time.sleep(remaining)
-                values = ":".join(str(value) for value in entry.values)
-                send(f"sensor set {entry.command} {values}")
-                progress.update(1)
-                progress.set_postfix_str(f"{len(entries) - progress.n} left")
-        actual_replay_time = time.monotonic() - replay_started
-        print(f"Actual replay time: {actual_replay_time:.2f}s", file=sys.stderr)
+        completed = 0
+        try:
+            with tqdm(
+                total=len(entries),
+                desc="Replaying",
+                unit="entry",
+                bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} "
+                "[elapsed={elapsed} remaining={remaining}]{postfix}",
+            ) as progress:
+                progress.set_postfix_str(f"{len(entries)} left")
+                for entry in entries:
+                    delay = max(
+                        0.0,
+                        (entry.timestamp - first_timestamp) / 1_000_000_000 / speed,
+                    )
+                    wait_seconds = replay_started + delay - time.monotonic()
+                    if wait_seconds > 0:
+                        time.sleep(wait_seconds)
+                    try:
+                        stub.setSensor(
+                            build_sensor_request(entry, controller_pb2), timeout=timeout
+                        )
+                    except grpc.RpcError as exc:
+                        raise ReplayError(
+                            f"setSensor failed after {completed}/{len(entries)} entries: "
+                            f"{_grpc_error(exc)}"
+                        ) from exc
+                    completed += 1
+                    progress.update(1)
+                    progress.set_postfix_str(f"{len(entries) - completed} left")
+        finally:
+            actual_replay_time = time.monotonic() - replay_started
+            print(
+                f"Actual replay time: {actual_replay_time:.2f}s "
+                f"({completed}/{len(entries)} entries sent)",
+                file=sys.stderr,
+            )
+    finally:
+        channel.close()
     return len(entries)
+
+
+def _grpc_error(error: Exception) -> str:
+    code = error.code()
+    name = getattr(code, "name", str(code))
+    details = error.details()
+    return f"{name}: {details}" if details else name
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Replay SensorLogger protobuf exports to its TCP sensor endpoint."
+        description="Replay SensorLogger protobuf exports to Android Emulator sensors."
     )
     parser.add_argument(
         "files", nargs="+", type=Path, help="one or more sensor export files"
     )
     parser.add_argument(
-        "--host", default="localhost", help="server host (default: localhost)"
-    )
-    parser.add_argument(
-        "--port", type=int, default=12345, help="server port (default: 12345)"
-    )
-    parser.add_argument(
-        "--token",
-        default=os.environ.get("SENSOR_LOG_TOKEN", ""),
-        help="authentication token (or set SENSOR_LOG_TOKEN)",
+        "--emulator",
+        help="discovered emulator to use (ADB serial such as emulator-5554 or PID)",
     )
     parser.add_argument(
         "--speed",
@@ -214,7 +246,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--timeout",
         type=float,
         default=5.0,
-        help="connect/response timeout in seconds",
+        help="deadline for each gRPC call in seconds",
     )
     return parser
 
@@ -222,19 +254,19 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not 1 <= args.port <= 65535:
-        parser.error("--port must be between 1 and 65535")
-    if args.timeout <= 0 or not math.isfinite(args.timeout):
-        parser.error("--timeout must be a finite number greater than zero")
     try:
         entries = load_entries(args.files)
         count = replay(
-            entries, args.host, args.port, args.token, args.speed, args.timeout
+            entries,
+            speed=args.speed,
+            timeout=args.timeout,
+            emulator_selector=args.emulator,
         )
-    except (ReplayError, OSError, socket.timeout) as exc:
+    except (ReplayError, OSError) as exc:
         print(f"replay_sensor_log: {exc}", file=sys.stderr)
         return 1
-    print(f"Replayed {count} sensor entries to {args.host}:{args.port}")
+    destination = args.emulator or "discovered emulator"
+    print(f"Replayed {count} sensor entries to {destination}")
     return 0
 
 
