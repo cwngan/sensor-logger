@@ -1,0 +1,277 @@
+import io
+import time
+import unittest
+from contextlib import redirect_stderr
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from google.protobuf.empty_pb2 import Empty
+from ReplayCLI.proto import sensor_log_pb2
+from ReplayCLI.replay_sensor_log import (
+    Entry,
+    ReplayError,
+    build_sensor_request,
+    decode_stream,
+    replay,
+)
+
+
+class FakeSensorValue:
+    ACCELERATION = 0
+    GYROSCOPE = 1
+    MAGNETIC_FIELD = 2
+
+    def __init__(self, target):
+        self.target = target
+        self.value = SimpleNamespace(data=[])
+
+
+FAKE_CONTROLLER_PB2 = SimpleNamespace(SensorValue=FakeSensorValue)
+
+
+def wrapped_log(records):
+    log_file = sensor_log_pb2.SensorLogFile()
+    for kind, sensor, values, timestamp in records:
+        record = log_file.records.add()
+        if kind == "header":
+            record.header.schema_version = 1
+        else:
+            record.entry.sensor = sensor
+            record.entry.values.extend(values)
+            record.entry.timestamp = timestamp
+    return log_file.SerializeToString()
+
+
+class DecodeTests(unittest.TestCase):
+    def test_decodes_wrapped_records_for_all_streamed_sensors(self):
+        data = wrapped_log(
+            [
+                ("header", 0, (), 0),
+                ("entry", 1, (1.25, -2.0, 3.5), 100),
+                ("entry", 2, (4.0, 5.0, 6.0), 200),
+                ("entry", 3, (7.0, 8.0, 9.0), 300),
+            ]
+        )
+        self.assertEqual(
+            decode_stream(io.BytesIO(data), "memory"),
+            [
+                Entry(1, (1.25, -2.0, 3.5), 100),
+                Entry(2, (4.0, 5.0, 6.0), 200),
+                Entry(3, (7.0, 8.0, 9.0), 300),
+            ],
+        )
+
+    def test_rejects_empty_malformed_and_unknown_sensor_logs(self):
+        unsupported = wrapped_log([("entry", 0, (1.0, 2.0, 3.0), 100)])
+        for data in (b"", b"\x0a\x05\x0a", unsupported):
+            with self.subTest(data=data), self.assertRaises(ReplayError):
+                decode_stream(io.BytesIO(data), "broken")
+
+
+class SensorRequestTests(unittest.TestCase):
+    def test_maps_sensor_types_and_float_values(self):
+        expected_targets = {
+            1: FakeSensorValue.ACCELERATION,
+            2: FakeSensorValue.GYROSCOPE,
+            3: FakeSensorValue.MAGNETIC_FIELD,
+        }
+        for sensor, target in expected_targets.items():
+            with self.subTest(sensor=sensor):
+                request = build_sensor_request(
+                    Entry(sensor, (1, 2.5, -3), 10), FAKE_CONTROLLER_PB2
+                )
+                self.assertEqual(request.target, target)
+                self.assertEqual(list(request.value.data), [1.0, 2.5, -3.0])
+
+    def test_rejects_non_three_axis_or_non_finite_values(self):
+        for values in (
+            (1.0, 2.0),
+            (1.0, 2.0, 3.0, 4.0),
+            (1.0, float("nan"), 3.0),
+        ):
+            with self.subTest(values=values), self.assertRaises(ReplayError):
+                build_sensor_request(Entry(1, values, 10), FAKE_CONTROLLER_PB2)
+
+
+class FakeRpcError(Exception):
+    def __init__(self, code="UNAVAILABLE", details="emulator unavailable"):
+        super().__init__(details)
+        self._code = SimpleNamespace(name=code)
+        self._details = details
+
+    def code(self):
+        return self._code
+
+    def details(self):
+        return self._details
+
+
+class FakeChannel:
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class FakeStub:
+    def __init__(self, fail_status=False, fail_after=None):
+        self.status_calls = []
+        self.sensor_calls = []
+        self.call_times = []
+        self.fail_status = fail_status
+        self.fail_after = fail_after
+
+    def getStatus(self, request, timeout):
+        self.status_calls.append((request, timeout))
+        if self.fail_status:
+            raise FakeRpcError("UNAVAILABLE", "gRPC endpoint is unreachable")
+        return SimpleNamespace()
+
+    def setSensor(self, request, timeout):
+        if (
+            self.fail_after is not None
+            and len(self.sensor_calls) >= self.fail_after
+        ):
+            raise FakeRpcError("DEADLINE_EXCEEDED", "sensor RPC timed out")
+        self.sensor_calls.append((request, timeout))
+        self.call_times.append(time.monotonic())
+        return None
+
+
+class FakeEmulator:
+    def __init__(self, serial="emulator-5554", pid=1234):
+        self.serial = serial
+        self.process_id = pid
+        self.channel = FakeChannel()
+        self.channel_arguments = None
+
+    def name(self):
+        return self.serial
+
+    def pid(self):
+        return self.process_id
+
+    def get_grpc_channel(self, arguments):
+        self.channel_arguments = arguments
+        return self.channel
+
+
+class FakeDiscovery:
+    emulators_found = []
+
+    def emulators(self):
+        return set(self.emulators_found)
+
+
+class ReplayTests(unittest.TestCase):
+    def test_emulator_selection_requires_explicit_choice_when_ambiguous(self):
+        from ReplayCLI.replay_sensor_log import _select_emulator
+
+        first = FakeEmulator("emulator-5554", 111)
+        second = FakeEmulator("emulator-5556", 222)
+        FakeDiscovery.emulators_found = [first, second]
+        with self.assertRaisesRegex(ReplayError, "Multiple emulators"):
+            _select_emulator(FakeDiscovery(), None)
+        self.assertIs(_select_emulator(FakeDiscovery(), "222"), second)
+        self.assertIs(_select_emulator(FakeDiscovery(), "emulator-5554"), first)
+
+    def test_checks_status_then_replays_chronological_typed_requests(self):
+        stub = FakeStub()
+        emulator = FakeEmulator()
+        FakeDiscovery.emulators_found = [emulator]
+        fake_grpc = SimpleNamespace(
+            RpcError=FakeRpcError,
+        )
+        with patch(
+            "ReplayCLI.replay_sensor_log._load_aemu_components",
+            return_value=(
+                fake_grpc,
+                FakeDiscovery,
+                FAKE_CONTROLLER_PB2,
+                lambda _: stub,
+            ),
+        ), redirect_stderr(io.StringIO()) as progress_output:
+            count = replay(
+                [
+                    Entry(2, (4.0, 5.0, 6.0), 2_000_000_000),
+                    Entry(1, (1.0, 2.0, 3.0), 1_000_000_000),
+                ],
+                speed=1_000_000_000,
+                timeout=1.5,
+            )
+
+        self.assertEqual(count, 2)
+        self.assertEqual(len(stub.status_calls), 1)
+        self.assertIsInstance(stub.status_calls[0][0], Empty)
+        self.assertEqual(stub.status_calls[0][1], 1.5)
+        self.assertEqual([call[0].target for call in stub.sensor_calls], [0, 1])
+        self.assertEqual([call[1] for call in stub.sensor_calls], [1.5, 1.5])
+        self.assertIn("Actual replay time:", progress_output.getvalue())
+        self.assertEqual(
+            emulator.channel_arguments, [("grpc.enable_retries", 0)]
+        )
+        self.assertTrue(emulator.channel.closed)
+
+    def test_preserves_inter_entry_timing(self):
+        stub = FakeStub()
+        emulator = FakeEmulator()
+        FakeDiscovery.emulators_found = [emulator]
+        fake_grpc = SimpleNamespace(
+            RpcError=FakeRpcError,
+        )
+        with patch(
+            "ReplayCLI.replay_sensor_log._load_aemu_components",
+            return_value=(
+                fake_grpc,
+                FakeDiscovery,
+                FAKE_CONTROLLER_PB2,
+                lambda _: stub,
+            ),
+        ), redirect_stderr(io.StringIO()):
+            replay(
+                [
+                    Entry(1, (1.0, 2.0, 3.0), 1_000_000_000),
+                    Entry(1, (2.0, 3.0, 4.0), 1_080_000_000),
+                ],
+                speed=2.0,
+            )
+        gap = stub.call_times[1] - stub.call_times[0]
+        self.assertGreaterEqual(gap, 0.025)
+        self.assertLess(gap, 0.2)
+        self.assertTrue(emulator.channel.closed)
+
+    def test_reports_preflight_and_mid_replay_rpc_failures(self):
+        for stub, expected in (
+            (FakeStub(fail_status=True), "status check failed: UNAVAILABLE"),
+            (
+                FakeStub(fail_after=1),
+                "failed after 1/2 entries: DEADLINE_EXCEEDED",
+            ),
+        ):
+            emulator = FakeEmulator()
+            FakeDiscovery.emulators_found = [emulator]
+            fake_grpc = SimpleNamespace(
+                RpcError=FakeRpcError,
+            )
+            entries = [
+                Entry(1, (1.0, 2.0, 3.0), 1),
+                Entry(1, (2.0, 3.0, 4.0), 2),
+            ]
+            with patch(
+                "ReplayCLI.replay_sensor_log._load_aemu_components",
+                return_value=(
+                    fake_grpc,
+                    FakeDiscovery,
+                    FAKE_CONTROLLER_PB2,
+                    lambda _: stub,
+                ),
+            ), redirect_stderr(io.StringIO()), self.assertRaisesRegex(
+                ReplayError, expected
+            ):
+                replay(entries, speed=1_000_000_000)
+            self.assertTrue(emulator.channel.closed)
+
+
+if __name__ == "__main__":
+    unittest.main()

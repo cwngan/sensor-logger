@@ -1,0 +1,6 @@
+[submodule "netsim"]
+	path = netsim
+	url = https://android.googlesource.com/platform/tools/netsim
+[submodule "rootcanal"]
+	path = rootcanal
+	url = https://github.com/google/rootcanal.git

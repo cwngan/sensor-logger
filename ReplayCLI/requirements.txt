@@ -1,4 +1,4 @@
-protobuf>=7.35.1,<8
+protobuf>=7.36.2,<8
 grpcio>=1.70,<2
 psutil>=5.9,<7
 tink>=1.8,<2

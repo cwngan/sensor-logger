@@ -16,9 +16,14 @@ from google.protobuf.message import DecodeError
 from tqdm import tqdm
 
 try:
-    from . import sensor_log_pb2
+    from .netsim_control import NetsimControlError, set_radio_states
 except ImportError:  # Support running this file directly as a CLI.
-    import sensor_log_pb2
+    from netsim_control import NetsimControlError, set_radio_states
+
+try:
+    from .proto import sensor_log_pb2
+except ImportError:  # Support running this file directly as a CLI.
+    from proto import sensor_log_pb2
 
 SENSOR_TARGETS = {
     1: "ACCELERATION",
@@ -41,6 +46,7 @@ class Entry:
     sensor: int
     values: tuple[float, ...]
     timestamp: int
+
 
 def _entry_from_record(record: sensor_log_pb2.SensorLogRecord) -> Entry:
     entry = record.entry
@@ -84,7 +90,9 @@ def decode_stream(stream: BinaryIO, source: str = "input") -> list[Entry]:
     try:
         sensor_log_file.ParseFromString(data)
     except DecodeError as exc:
-        raise ReplayError(f"{source}: malformed SensorLogFile protobuf: {exc}") from exc
+        raise ReplayError(
+            f"{source}: malformed SensorLogFile protobuf: {exc}"
+        ) from exc
 
     entries: list[Entry] = []
     try:
@@ -120,13 +128,20 @@ def _load_aemu_components():
         import grpc
         from aemu.discovery.emulator_discovery import EmulatorDiscovery
         from aemu.proto import emulator_controller_pb2
-        from aemu.proto.emulator_controller_pb2_grpc import EmulatorControllerStub
+        from aemu.proto.emulator_controller_pb2_grpc import (
+            EmulatorControllerStub,
+        )
     except ImportError as exc:
         raise ReplayError(
             "aemu-grpc dependencies are missing; install them with "
             "`python -m pip install -r requirements.txt`"
         ) from exc
-    return grpc, EmulatorDiscovery, emulator_controller_pb2, EmulatorControllerStub
+    return (
+        grpc,
+        EmulatorDiscovery,
+        emulator_controller_pb2,
+        EmulatorControllerStub,
+    )
 
 
 def _select_emulator(discovery, selector: str | None):
@@ -135,8 +150,13 @@ def _select_emulator(discovery, selector: str | None):
         for emulator in emulators:
             if emulator.name() == selector or str(emulator.pid()) == selector:
                 return emulator
-        available = ", ".join(sorted(emulator.name() for emulator in emulators)) or "none"
-        raise ReplayError(f"Emulator {selector!r} was not discovered (available: {available})")
+        available = (
+            ", ".join(sorted(emulator.name() for emulator in emulators))
+            or "none"
+        )
+        raise ReplayError(
+            f"Emulator {selector!r} was not discovered (available: {available})"
+        )
     if not emulators:
         raise ReplayError("No running Android emulators were discovered")
     if len(emulators) > 1:
@@ -162,9 +182,13 @@ def replay(
         )
 
     if not math.isfinite(timeout) or timeout <= 0:
-        raise ReplayError("RPC timeout must be a finite number greater than zero")
+        raise ReplayError(
+            "RPC timeout must be a finite number greater than zero"
+        )
 
-    grpc, EmulatorDiscovery, controller_pb2, EmulatorControllerStub = _load_aemu_components()
+    grpc, EmulatorDiscovery, controller_pb2, EmulatorControllerStub = (
+        _load_aemu_components()
+    )
     emulator = _select_emulator(EmulatorDiscovery(), emulator_selector)
     channel = emulator.get_grpc_channel([("grpc.enable_retries", 0)])
     stub = EmulatorControllerStub(channel)
@@ -172,7 +196,9 @@ def replay(
         try:
             stub.getStatus(Empty(), timeout=timeout)
         except grpc.RpcError as exc:
-            raise ReplayError(f"Emulator status check failed: {_grpc_error(exc)}") from exc
+            raise ReplayError(
+                f"Emulator status check failed: {_grpc_error(exc)}"
+            ) from exc
 
         replay_started = time.monotonic()
         first_timestamp = entries[0].timestamp
@@ -189,14 +215,17 @@ def replay(
                 for entry in entries:
                     delay = max(
                         0.0,
-                        (entry.timestamp - first_timestamp) / 1_000_000_000 / speed,
+                        (entry.timestamp - first_timestamp)
+                        / 1_000_000_000
+                        / speed,
                     )
                     wait_seconds = replay_started + delay - time.monotonic()
                     if wait_seconds > 0:
                         time.sleep(wait_seconds)
                     try:
                         stub.setSensor(
-                            build_sensor_request(entry, controller_pb2), timeout=timeout
+                            build_sensor_request(entry, controller_pb2),
+                            timeout=timeout,
                         )
                     except grpc.RpcError as exc:
                         raise ReplayError(
@@ -230,7 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Replay SensorLogger protobuf exports to Android Emulator sensors."
     )
     parser.add_argument(
-        "files", nargs="+", type=Path, help="one or more sensor export files"
+        "files", nargs="*", type=Path, help="one or more sensor export files"
     )
     parser.add_argument(
         "--emulator",
@@ -248,12 +277,60 @@ def build_parser() -> argparse.ArgumentParser:
         default=5.0,
         help="deadline for each gRPC call in seconds",
     )
+    parser.add_argument(
+        "--wifi",
+        choices=("on", "off"),
+        help="turn the selected device's netsim Wi-Fi radio on or off",
+    )
+    parser.add_argument(
+        "--bluetooth",
+        choices=("on", "off"),
+        help="turn both Bluetooth LE and Classic radios on or off",
+    )
+    parser.add_argument(
+        "--device",
+        help="netsim device name (for example emulator-5554); required if ambiguous",
+    )
+    parser.add_argument(
+        "--netsim-ini",
+        type=Path,
+        help="netsimd.ini path (default: $TMPDIR/netsimd.ini, with standard netsim fallbacks)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    radio_control = args.wifi is not None or args.bluetooth is not None
+    if radio_control:
+        if args.files:
+            parser.error("sensor log files cannot be combined with radio controls")
+        if args.emulator:
+            parser.error("--emulator applies to sensor replay; use --device for radio controls")
+        try:
+            device_name = set_radio_states(
+                wifi=None if args.wifi is None else args.wifi == "on",
+                bluetooth=(
+                    None if args.bluetooth is None else args.bluetooth == "on"
+                ),
+                device_name=args.device,
+                ini_path=args.netsim_ini,
+            )
+        except NetsimControlError as exc:
+            print(f"replay_sensor_log: {exc}", file=sys.stderr)
+            return 1
+        changes = []
+        if args.wifi is not None:
+            changes.append(f"Wi-Fi {args.wifi}")
+        if args.bluetooth is not None:
+            changes.append(f"Bluetooth {args.bluetooth}")
+        print(f"Set {' and '.join(changes)} for {device_name}")
+        return 0
+    if args.device or args.netsim_ini:
+        parser.error("--device and --netsim-ini require --wifi and/or --bluetooth")
+    if not args.files:
+        parser.error("provide sensor log files or use --wifi/--bluetooth radio controls")
     try:
         entries = load_entries(args.files)
         count = replay(

@@ -37,3 +37,21 @@ The progress bar reports entries sent, entries remaining, elapsed time, and
 estimated time remaining. `--timeout` sets the deadline for each gRPC call.
 The endpoint uses local plaintext transport; keep it bound to host loopback.
 
+## Toggle emulator radios
+
+Use the netsim frontend to enable or disable a device's virtual radios. The
+default netsim endpoint is read from `$TMPDIR/netsimd.ini`; the CLI also checks
+the standard `$TMPDIR/netsim.ini` location. You can pass a specific file with
+`--netsim-ini`.
+
+```bash
+python3 replay_sensor_log.py --wifi off --device emulator-5554
+python3 replay_sensor_log.py --bluetooth on --device emulator-5554
+python3 replay_sensor_log.py --wifi on --bluetooth off --device emulator-5554
+```
+
+If only one netsim device is connected, `--device` can be omitted. If multiple
+devices are connected, specify the exact device name. Bluetooth controls both
+the Bluetooth LE and Classic radios together. The radio controls are mutually
+exclusive with sensor log replay.
+
