@@ -7,8 +7,6 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.sensorlogger.SensorLog
-import com.example.sensorlogger.data.SensorReading
-import com.example.sensorlogger.data.SensorRepository
 import com.example.sensorlogger.sensormanagers.MotionSensorManager
 import com.example.sensorlogger.telnet.TelnetClient
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,10 +20,8 @@ import javax.inject.Inject
 
 @HiltViewModel
 class SensorViewModel @Inject constructor(
-    private val repository: SensorRepository,
     private val motionSensorManager: MotionSensorManager
 ) : ViewModel() {
-    val readings: StateFlow<List<SensorReading>> = repository.readings
     val accelerometerRecords: StateFlow<List<SensorLog.SensorLogEntry>> =
         motionSensorManager.accelerometerLogBuffer.entries
     val gyroscopeRecords: StateFlow<List<SensorLog.SensorLogEntry>> =
@@ -39,23 +35,46 @@ class SensorViewModel @Inject constructor(
     private val _streamingEnabled = MutableStateFlow(false)
     val streamingEnabled: StateFlow<Boolean> = _streamingEnabled.asStateFlow()
 
-    var telnetClient: TelnetClient
+    private val _telnetHost = MutableStateFlow(DEFAULT_HOST)
+    val telnetHost: StateFlow<String> = _telnetHost.asStateFlow()
+    private val _telnetPort = MutableStateFlow(DEFAULT_PORT.toString())
+    val telnetPort: StateFlow<String> = _telnetPort.asStateFlow()
+
+    private var telnetClient = TelnetClient(DEFAULT_HOST, DEFAULT_PORT)
 
     init {
-        val host = "localhost"
-        val port = 12345
-        telnetClient = TelnetClient(host, port)
+        connectTelnet(DEFAULT_HOST, DEFAULT_PORT.toString())
+    }
+
+    fun connectTelnet(host: String, portText: String) {
+        val normalizedHost = host.trim()
+        val port = portText.toIntOrNull()
+        if (normalizedHost.isEmpty() || port == null || port !in 1..65535) {
+            _telnetResponse.value = "Enter a host and a port from 1 to 65535"
+            return
+        }
+
+        _telnetHost.value = normalizedHost
+        _telnetPort.value = port.toString()
         viewModelScope.launch {
-            if (!telnetClient.connect()) {
-                Log.e("SensorViewModel", "Failed to connect to $host:$port")
+            telnetClient.disconnect()
+            val client = TelnetClient(normalizedHost, port)
+            telnetClient = client
+            if (!client.connect()) {
+                _telnetResponse.value = "Connection failed: $normalizedHost:$port"
+                Log.e("SensorViewModel", "Failed to connect to $normalizedHost:$port")
+                return@launch
             }
-            telnetClient.readResponse()
-            telnetClient.sendCommandAndRead("auth $AUTH_TOKEN")
+            client.readResponse()
+            _telnetResponse.value = client.sendCommandAndRead("auth $AUTH_TOKEN")
+                .ifBlank { "Connected to $normalizedHost:$port; authentication response was empty" }
+            if (_streamingEnabled.value) {
+                motionSensorManager.startStreaming(client)
+            }
         }
     }
 
     fun startMotionSensor() {
-        repository.clearReadings()
         viewModelScope.launch {
             motionSensorManager.start()
             if (_streamingEnabled.value) {
@@ -133,6 +152,8 @@ class SensorViewModel @Inject constructor(
     }
 
     companion object {
+        const val DEFAULT_HOST = "localhost"
+        const val DEFAULT_PORT = 12345
         const val AUTH_TOKEN = "7QgEvH19BXd1Oyq6"
     }
 }

@@ -4,45 +4,54 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.sensorlogger.SensorLog
 import com.example.sensorlogger.viewmodel.SensorViewModel
-import java.text.DateFormat
-import java.util.Date
 
 @Composable
 fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val readings by viewModel.readings.collectAsState()
     val accelerometerRecords by viewModel.accelerometerRecords.collectAsState()
     val gyroscopeRecords by viewModel.gyroscopeRecords.collectAsState()
     val magnetometerRecords by viewModel.magnetometerRecords.collectAsState()
     val telnetResponse by viewModel.telnetResponse.collectAsState()
     val streamingEnabled by viewModel.streamingEnabled.collectAsState()
-    val readingCountsBySecond = readings
-        .groupingBy { (it.timestamp / 1000L) * 1000L }
+    val connectedHost by viewModel.telnetHost.collectAsState()
+    val connectedPort by viewModel.telnetPort.collectAsState()
+    var host by remember { mutableStateOf(connectedHost) }
+    var port by remember { mutableStateOf(connectedPort) }
+    val captureStartTimestamp = accelerometerRecords.firstOrNull()?.timestamp ?: 0L
+    val readingCountsBySecond = accelerometerRecords
+        .groupingBy { (it.timestamp - captureStartTimestamp) / 1_000_000_000L }
         .eachCount()
         .toList()
-        .sortedByDescending { it.first }
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -50,11 +59,32 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
             text = "Sensor readings",
             style = MaterialTheme.typography.headlineMedium
         )
-        Text(text = "${readings.size} readings logged")
         Text(text = "Accelerometer: ${accelerometerRecords.size} records buffered")
         Text(text = "Gyroscope: ${gyroscopeRecords.size} records buffered")
         Text(text = "Magnetometer: ${magnetometerRecords.size} records buffered")
         Text(text = "Readings per second")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = host,
+                onValueChange = { host = it },
+                label = { Text("Emulator host") },
+                singleLine = true,
+                modifier = Modifier.weight(2f)
+            )
+            OutlinedTextField(
+                value = port,
+                onValueChange = { port = it.filter(Char::isDigit) },
+                label = { Text("Port") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Button(onClick = { viewModel.connectTelnet(host, port) }) {
+            Text("Connect to emulator")
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -113,7 +143,7 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
             onClick = { viewModel.pingLocalTelnetServer() },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Ping localhost:12345")
+            Text("Ping $connectedHost:$connectedPort")
         }
 
         Text(
@@ -122,7 +152,7 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
         )
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(readingCountsBySecond) { (secondTimestamp, count) ->
+            items(readingCountsBySecond.asReversed()) { (secondTimestamp, count) ->
                 ReadingCountRow(secondTimestamp = secondTimestamp, count = count)
             }
         }
@@ -147,9 +177,7 @@ private fun SensorExportButton(
 @Composable
 private fun ReadingCountRow(secondTimestamp: Long, count: Int) {
     Text(
-        text = "${
-            DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(secondTimestamp))
-        }: $count readings",
+        text = "${secondTimestamp}s: $count readings",
         modifier = Modifier.fillMaxWidth()
     )
 }
