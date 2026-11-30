@@ -9,24 +9,24 @@ import kotlinx.coroutines.flow.update
 class SensorLogBuffer(
     private val sensorType: SensorLog.SensorType
 ) {
-    private val _records = MutableStateFlow<List<SensorLog.SensorLogRecord>>(emptyList())
-    val records: StateFlow<List<SensorLog.SensorLogRecord>> = _records.asStateFlow()
+    private val _entries = MutableStateFlow<List<SensorLog.SensorLogEntry>>(emptyList())
+    val entries: StateFlow<List<SensorLog.SensorLogEntry>> = _entries.asStateFlow()
+
+    private val _header =
+        MutableStateFlow<SensorLog.SensorLogHeader>(SensorLog.SensorLogHeader.newBuilder().build())
+    val header: StateFlow<SensorLog.SensorLogHeader> = _header.asStateFlow()
 
     fun clear() {
-        _records.value = emptyList()
+        _entries.value = emptyList()
     }
 
     fun recordSessionHeader(sessionId: Long, deviceName: String, startedAt: Long) {
-        _records.update {
-            it + SensorLog.SensorLogRecord.newBuilder()
-                .setHeader(
-                    SensorLog.SensorLogHeader.newBuilder()
-                        .setSessionId(sessionId)
-                        .setDeviceName(deviceName)
-                        .setStartedAt(startedAt)
-                        .setSchemaVersion(1)
-                        .build()
-                )
+        _header.update {
+            SensorLog.SensorLogHeader.newBuilder()
+                .setSessionId(sessionId)
+                .setDeviceName(deviceName)
+                .setStartedAt(startedAt)
+                .setSchemaVersion(1)
                 .build()
         }
     }
@@ -35,15 +35,11 @@ class SensorLogBuffer(
         val finiteValues = values.filter { value -> !value.isNaN() && !value.isInfinite() }
         if (finiteValues.isEmpty()) return
 
-        _records.update {
-            it + SensorLog.SensorLogRecord.newBuilder()
-                .setEntry(
-                    SensorLog.SensorLogEntry.newBuilder()
-                        .setSensor(sensorType)
-                        .addAllValues(finiteValues.map { value -> value.toDouble() })
-                        .setTimestamp(timestamp)
-                        .build()
-                )
+        _entries.update {
+            it + SensorLog.SensorLogEntry.newBuilder()
+                .setSensor(sensorType)
+                .addAllValues(finiteValues.map { value -> value.toDouble() })
+                .setTimestamp(timestamp)
                 .build()
         }
     }

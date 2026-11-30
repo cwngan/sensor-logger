@@ -48,8 +48,7 @@ class Entry:
     timestamp: int
 
 
-def _entry_from_record(record: sensor_log_pb2.SensorLogRecord) -> Entry:
-    entry = record.entry
+def _entry_from_record(entry: sensor_log_pb2.SensorLogEntry) -> Entry:
     sensor = entry.sensor
     if sensor not in SENSOR_TARGETS:
         raise ReplayError(f"Unsupported or missing sensor enum: {sensor}")
@@ -81,7 +80,7 @@ def build_sensor_request(entry: Entry, controller_pb2):
 
 
 def decode_stream(stream: BinaryIO, source: str = "input") -> list[Entry]:
-    """Parse a SensorLogFile; fall back to the app's previous export format."""
+    """Parse a SensorLogFile containing one header and repeated entries."""
     data = stream.read()
     if not data:
         raise ReplayError(f"{source}: file is empty")
@@ -97,13 +96,7 @@ def decode_stream(stream: BinaryIO, source: str = "input") -> list[Entry]:
     entries: list[Entry] = []
     try:
         for record in sensor_log_file.records:
-            kind = record.WhichOneof("record")
-            if kind == "entry":
-                entries.append(_entry_from_record(record))
-            elif kind != "header":
-                raise ReplayError(
-                    "SensorLogFile contains a record with no oneof set"
-                )
+            entries.append(_entry_from_record(record))
     except ReplayError as exc:
         raise ReplayError(f"{source}: {exc}") from exc
 

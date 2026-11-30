@@ -21,10 +21,6 @@ class MotionSensorManager @Inject constructor(
     val gyroscopeLogBuffer = SensorLogBuffer(SensorLog.SensorType.SENSOR_TYPE_GYROSCOPE)
     val magnetometerLogBuffer = SensorLogBuffer(SensorLog.SensorType.SENSOR_TYPE_MAGNETIC_FIELD)
 
-    val accelerometerRecords = accelerometerLogBuffer.records
-    val gyroscopeRecords = gyroscopeLogBuffer.records
-    val magnetometerRecords = magnetometerLogBuffer.records
-
     fun clearReadings() {
         accelerometerListener.clearReadings()
         gyroscopeListener.clearReadings()

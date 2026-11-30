@@ -24,13 +24,7 @@ message SensorLogEntry {
   uint64 timestamp = 3;
 }
 
-message SensorLogRecord {
-  oneof record {
-    SensorLogHeader header = 1;
-    SensorLogEntry entry = 2;
-  }
-}
-
 message SensorLogFile {
-  repeated SensorLogRecord records = 1;
+  SensorLogHeader header = 1;
+  repeated SensorLogEntry entries = 2;
 }

@@ -31,14 +31,15 @@ FAKE_CONTROLLER_PB2 = SimpleNamespace(SensorValue=FakeSensorValue)
 
 def wrapped_log(records):
     log_file = sensor_log_pb2.SensorLogFile()
+    log_file.header.schema_version = 1
     for kind, sensor, values, timestamp in records:
-        record = log_file.records.add()
         if kind == "header":
-            record.header.schema_version = 1
-        else:
-            record.entry.sensor = sensor
-            record.entry.values.extend(values)
-            record.entry.timestamp = timestamp
+            log_file.header.schema_version = 1
+            continue
+        record = log_file.records.add()
+        record.sensor = sensor
+        record.values.extend(values)
+        record.timestamp = timestamp
     return log_file.SerializeToString()
 
 

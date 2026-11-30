@@ -26,12 +26,12 @@ class SensorViewModel @Inject constructor(
     private val motionSensorManager: MotionSensorManager
 ) : ViewModel() {
     val readings: StateFlow<List<SensorReading>> = repository.readings
-    val accelerometerRecords: StateFlow<List<SensorLog.SensorLogRecord>> =
-        motionSensorManager.accelerometerRecords
-    val gyroscopeRecords: StateFlow<List<SensorLog.SensorLogRecord>> =
-        motionSensorManager.gyroscopeRecords
-    val magnetometerRecords: StateFlow<List<SensorLog.SensorLogRecord>> =
-        motionSensorManager.magnetometerRecords
+    val accelerometerRecords: StateFlow<List<SensorLog.SensorLogEntry>> =
+        motionSensorManager.accelerometerLogBuffer.entries
+    val gyroscopeRecords: StateFlow<List<SensorLog.SensorLogEntry>> =
+        motionSensorManager.gyroscopeLogBuffer.entries
+    val magnetometerRecords: StateFlow<List<SensorLog.SensorLogEntry>> =
+        motionSensorManager.magnetometerLogBuffer.entries
 
     private val _telnetResponse = MutableStateFlow("")
     val telnetResponse: StateFlow<String> = _telnetResponse.asStateFlow()
@@ -72,9 +72,10 @@ class SensorViewModel @Inject constructor(
 
     fun exportSensorData(context: Context, sensorType: SensorLog.SensorType): Intent {
         val logBuffer = motionSensorManager.getLogBuffer(sensorType)
-        val records = logBuffer.records.value
+        val entries = logBuffer.entries.value
+        val header = logBuffer.header.value
         val tempFile = File(context.cacheDir, "${sensorType.name.lowercase()}_sensor_export.bin")
-        writeSensorData(tempFile, records)
+        writeSensorData(tempFile, header, entries)
 
         val uri = FileProvider.getUriForFile(
             context,
@@ -90,9 +91,14 @@ class SensorViewModel @Inject constructor(
         }
     }
 
-    private fun writeSensorData(targetFile: File, records: List<SensorLog.SensorLogRecord>) {
+    private fun writeSensorData(
+        targetFile: File,
+        header: SensorLog.SensorLogHeader,
+        entries: List<SensorLog.SensorLogEntry>
+    ) {
         val sensorLogFile = SensorLog.SensorLogFile.newBuilder()
-            .addAllRecords(records)
+            .setHeader(header)
+            .addAllEntries(entries)
             .build()
         FileOutputStream(targetFile).use { outputStream ->
             sensorLogFile.writeTo(outputStream)
