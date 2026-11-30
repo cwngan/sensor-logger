@@ -48,8 +48,9 @@ class Entry:
     timestamp: int
 
 
-def _entry_from_record(entry: sensor_log_pb2.SensorLogEntry) -> Entry:
-    sensor = entry.sensor
+def _entry_from_record(
+    entry: sensor_log_pb2.SensorLogEntry, sensor: int
+) -> Entry:
     if sensor not in SENSOR_TARGETS:
         raise ReplayError(f"Unsupported or missing sensor enum: {sensor}")
     if len(entry.values) != 3:
@@ -95,8 +96,13 @@ def decode_stream(stream: BinaryIO, source: str = "input") -> list[Entry]:
 
     entries: list[Entry] = []
     try:
-        for record in sensor_log_file.records:
-            entries.append(_entry_from_record(record))
+        if not sensor_log_file.HasField("header"):
+            raise ReplayError("SensorLogFile has no header")
+        sensor = sensor_log_file.header.sensor
+        if sensor not in SENSOR_TARGETS:
+            raise ReplayError(f"Unsupported or missing sensor enum in header: {sensor}")
+        for record in sensor_log_file.entries:
+            entries.append(_entry_from_record(record, sensor))
     except ReplayError as exc:
         raise ReplayError(f"{source}: {exc}") from exc
 
@@ -196,6 +202,7 @@ def replay(
         replay_started = time.monotonic()
         first_timestamp = entries[0].timestamp
         completed = 0
+        dropped = 0
         try:
             with tqdm(
                 total=len(entries),
@@ -221,6 +228,9 @@ def replay(
                             timeout=timeout,
                         )
                     except grpc.RpcError as exc:
+                        # Replay stops at the first failed unary RPC. Count the
+                        # attempted update as not accepted by the service.
+                        dropped += 1
                         raise ReplayError(
                             f"setSensor failed after {completed}/{len(entries)} entries: "
                             f"{_grpc_error(exc)}"
@@ -231,8 +241,10 @@ def replay(
         finally:
             actual_replay_time = time.monotonic() - replay_started
             print(
-                f"Actual replay time: {actual_replay_time:.2f}s "
-                f"({completed}/{len(entries)} entries sent)",
+                f"Actual replay time {actual_replay_time:.2f}s. "
+                f"Replay summary: {completed} sensor commands accepted, "
+                f"{dropped} command(s) dropped, "
+                f"{len(entries) - completed - dropped} not attempted.",
                 file=sys.stderr,
             )
     finally:

@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x10sensor_log.proto\x12\x10\x63om.example.test\"f\n\x0fSensorLogHeader\x12\x12\n\nsession_id\x18\x01 \x01(\x06\x12\x13\n\x0b\x64\x65vice_name\x18\x02 \x01(\t\x12\x12\n\nstarted_at\x18\x03 \x01(\x04\x12\x16\n\x0eschema_version\x18\x04 \x01(\r\"a\n\x0eSensorLogEntry\x12,\n\x06sensor\x18\x01 \x01(\x0e\x32\x1c.com.example.test.SensorType\x12\x0e\n\x06values\x18\x02 \x03(\x01\x12\x11\n\ttimestamp\x18\x03 \x01(\x04\"u\n\rSensorLogFile\x12\x31\n\x06header\x18\x01 \x01(\x0b\x32!.com.example.test.SensorLogHeader\x12\x31\n\x07records\x18\x02 \x03(\x0b\x32 .com.example.test.SensorLogEntry*\x82\x01\n\nSensorType\x12\x1b\n\x17SENSOR_TYPE_UNSPECIFIED\x10\x00\x12\x1c\n\x18SENSOR_TYPE_ACCELERATION\x10\x01\x12\x19\n\x15SENSOR_TYPE_GYROSCOPE\x10\x02\x12\x1e\n\x1aSENSOR_TYPE_MAGNETIC_FIELD\x10\x03\x42\x1a\n\x18\x63om.example.sensorloggerb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x10sensor_log.proto\x12\x10\x63om.example.test\"\x94\x01\n\x0fSensorLogHeader\x12\x12\n\nsession_id\x18\x01 \x01(\x06\x12\x13\n\x0b\x64\x65vice_name\x18\x02 \x01(\t\x12\x12\n\nstarted_at\x18\x03 \x01(\x04\x12\x16\n\x0eschema_version\x18\x04 \x01(\r\x12,\n\x06sensor\x18\x05 \x01(\x0e\x32\x1c.com.example.test.SensorType\"3\n\x0eSensorLogEntry\x12\x0e\n\x06values\x18\x01 \x03(\x01\x12\x11\n\ttimestamp\x18\x02 \x01(\x04\"u\n\rSensorLogFile\x12\x31\n\x06header\x18\x01 \x01(\x0b\x32!.com.example.test.SensorLogHeader\x12\x31\n\x07\x65ntries\x18\x02 \x03(\x0b\x32 .com.example.test.SensorLogEntry*\x82\x01\n\nSensorType\x12\x1b\n\x17SENSOR_TYPE_UNSPECIFIED\x10\x00\x12\x1c\n\x18SENSOR_TYPE_ACCELERATION\x10\x01\x12\x19\n\x15SENSOR_TYPE_GYROSCOPE\x10\x02\x12\x1e\n\x1aSENSOR_TYPE_MAGNETIC_FIELD\x10\x03\x42\x1a\n\x18\x63om.example.sensorloggerb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,12 +32,12 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'sensor_log_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'\n\030com.example.sensorlogger'
-  _globals['_SENSORTYPE']._serialized_start=361
-  _globals['_SENSORTYPE']._serialized_end=491
-  _globals['_SENSORLOGHEADER']._serialized_start=38
-  _globals['_SENSORLOGHEADER']._serialized_end=140
-  _globals['_SENSORLOGENTRY']._serialized_start=142
-  _globals['_SENSORLOGENTRY']._serialized_end=239
-  _globals['_SENSORLOGFILE']._serialized_start=241
-  _globals['_SENSORLOGFILE']._serialized_end=358
+  _globals['_SENSORTYPE']._serialized_start=362
+  _globals['_SENSORTYPE']._serialized_end=492
+  _globals['_SENSORLOGHEADER']._serialized_start=39
+  _globals['_SENSORLOGHEADER']._serialized_end=187
+  _globals['_SENSORLOGENTRY']._serialized_start=189
+  _globals['_SENSORLOGENTRY']._serialized_end=240
+  _globals['_SENSORLOGFILE']._serialized_start=242
+  _globals['_SENSORLOGFILE']._serialized_end=359
 # @@protoc_insertion_point(module_scope)

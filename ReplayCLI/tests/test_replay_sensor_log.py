@@ -32,12 +32,13 @@ FAKE_CONTROLLER_PB2 = SimpleNamespace(SensorValue=FakeSensorValue)
 def wrapped_log(records):
     log_file = sensor_log_pb2.SensorLogFile()
     log_file.header.schema_version = 1
+    sensor = next((sensor for kind, sensor, _, _ in records if kind == "entry"), 0)
+    log_file.header.sensor = sensor
     for kind, sensor, values, timestamp in records:
         if kind == "header":
             log_file.header.schema_version = 1
             continue
-        record = log_file.records.add()
-        record.sensor = sensor
+        record = log_file.entries.add()
         record.values.extend(values)
         record.timestamp = timestamp
     return log_file.SerializeToString()
@@ -45,22 +46,22 @@ def wrapped_log(records):
 
 class DecodeTests(unittest.TestCase):
     def test_decodes_wrapped_records_for_all_streamed_sensors(self):
-        data = wrapped_log(
-            [
-                ("header", 0, (), 0),
-                ("entry", 1, (1.25, -2.0, 3.5), 100),
-                ("entry", 2, (4.0, 5.0, 6.0), 200),
-                ("entry", 3, (7.0, 8.0, 9.0), 300),
-            ]
-        )
-        self.assertEqual(
-            decode_stream(io.BytesIO(data), "memory"),
-            [
-                Entry(1, (1.25, -2.0, 3.5), 100),
-                Entry(2, (4.0, 5.0, 6.0), 200),
-                Entry(3, (7.0, 8.0, 9.0), 300),
-            ],
-        )
+        for sensor in (1, 2, 3):
+            data = wrapped_log(
+                [
+                    ("header", sensor, (), 0),
+                    ("entry", sensor, (1.25, -2.0, 3.5), 100),
+                    ("entry", sensor, (4.0, 5.0, 6.0), 200),
+                ]
+            )
+            with self.subTest(sensor=sensor):
+                self.assertEqual(
+                    decode_stream(io.BytesIO(data), "memory"),
+                    [
+                        Entry(sensor, (1.25, -2.0, 3.5), 100),
+                        Entry(sensor, (4.0, 5.0, 6.0), 200),
+                    ],
+                )
 
     def test_rejects_empty_malformed_and_unknown_sensor_logs(self):
         unsupported = wrapped_log([("entry", 0, (1.0, 2.0, 3.0), 100)])

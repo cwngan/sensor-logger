@@ -27,6 +27,7 @@ class SensorLogBuffer(
                 .setDeviceName(deviceName)
                 .setStartedAt(startedAt)
                 .setSchemaVersion(1)
+                .setSensor(sensorType)
                 .build()
         }
     }
@@ -37,7 +38,6 @@ class SensorLogBuffer(
 
         _entries.update {
             it + SensorLog.SensorLogEntry.newBuilder()
-                .setSensor(sensorType)
                 .addAllValues(finiteValues.map { value -> value.toDouble() })
                 .setTimestamp(timestamp)
                 .build()

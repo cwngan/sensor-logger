@@ -9,6 +9,7 @@ message SensorLogHeader {
   string device_name = 2;
   uint64 started_at = 3;
   uint32 schema_version = 4;
+  SensorType sensor = 5;
 }
 
 enum SensorType {
@@ -19,9 +20,8 @@ enum SensorType {
 }
 
 message SensorLogEntry {
-  SensorType sensor = 1;
-  repeated double values = 2;
-  uint64 timestamp = 3;
+  repeated double values = 1;
+  uint64 timestamp = 2;
 }
 
 message SensorLogFile {
