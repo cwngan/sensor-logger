@@ -37,6 +37,23 @@ The progress bar reports entries sent, entries remaining, elapsed time, and
 estimated time remaining. `--timeout` sets the deadline for each gRPC call.
 The endpoint uses local plaintext transport; keep it bound to host loopback.
 
+## Compare Telnet and gRPC response time
+
+The benchmark reuses the same protobuf decoder, timestamp ordering, and
+timestamp-based pacing for either transport. It reports average per-entry
+response time and total elapsed time. gRPC response time measures each
+`setSensor` RPC; Telnet response time measures sending one `sensor set`
+command and receiving its `OK` response. Run the two transports separately
+against the same export files and emulator configuration:
+
+```bash
+python3 benchmark_sensor_replay.py --transport grpc acceleration.bin gyroscope.bin
+SENSORLOGGER_AUTH_TOKEN=your-token python3 benchmark_sensor_replay.py --transport telnet acceleration.bin gyroscope.bin
+```
+
+Telnet can also take `--host`, `--port`, and `--token`; gRPC can take
+`--emulator`. Both support `--speed` and `--timeout`.
+
 ## Toggle emulator radios
 
 Use the netsim frontend to enable or disable a device's virtual radios. The

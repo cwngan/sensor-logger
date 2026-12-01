@@ -1,9 +1,18 @@
 import io
+import sys
+import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+# Allow this file to run directly from ReplayCLI/tests as well as via unittest
+# discovery from the repository root.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from google.protobuf.empty_pb2 import Empty
 from ReplayCLI.proto import sensor_log_pb2
@@ -12,6 +21,7 @@ from ReplayCLI.replay_sensor_log import (
     ReplayError,
     build_sensor_request,
     decode_stream,
+    load_entries,
     replay,
 )
 
@@ -32,7 +42,9 @@ FAKE_CONTROLLER_PB2 = SimpleNamespace(SensorValue=FakeSensorValue)
 def wrapped_log(records):
     log_file = sensor_log_pb2.SensorLogFile()
     log_file.header.schema_version = 1
-    sensor = next((sensor for kind, sensor, _, _ in records if kind == "entry"), 0)
+    sensor = next(
+        (sensor for kind, sensor, _, _ in records if kind == "entry"), 0
+    )
     log_file.header.sensor = sensor
     for kind, sensor, values, timestamp in records:
         if kind == "header":
@@ -68,6 +80,71 @@ class DecodeTests(unittest.TestCase):
         for data in (b"", b"\x0a\x05\x0a", unsupported):
             with self.subTest(data=data), self.assertRaises(ReplayError):
                 decode_stream(io.BytesIO(data), "broken")
+
+    def test_rejects_missing_header_unsupported_header_and_empty_entries(self):
+        missing_header = sensor_log_pb2.SensorLogFile().SerializeToString()
+        bad_sensor = sensor_log_pb2.SensorLogFile()
+        bad_sensor.header.sensor = 99
+        bad_sensor.entries.add(values=(1.0, 2.0, 3.0), timestamp=1)
+        empty_entries = sensor_log_pb2.SensorLogFile()
+        empty_entries.header.sensor = 1
+        for data in (
+            missing_header,
+            bad_sensor.SerializeToString(),
+            empty_entries.SerializeToString(),
+        ):
+            with self.subTest(data=data), self.assertRaises(ReplayError):
+                decode_stream(io.BytesIO(data), "invalid")
+
+    def test_rejects_invalid_entry_axes(self):
+        for values in (
+            (1.0, 2.0),
+            (1.0, 2.0, 3.0, 4.0),
+            (1.0, float("inf"), 3.0),
+        ):
+            data = wrapped_log([("entry", 1, values, 10)])
+            with self.subTest(values=values), self.assertRaises(ReplayError):
+                decode_stream(io.BytesIO(data), "invalid-axis")
+
+    def test_load_entries_merges_sensor_files_by_timestamp(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            acceleration = Path(temp_dir) / "acceleration.pb"
+            gyroscope = Path(temp_dir) / "gyroscope.pb"
+            acceleration.write_bytes(
+                wrapped_log(
+                    [
+                        ("entry", 1, (1.0, 2.0, 3.0), 30),
+                        ("entry", 1, (4.0, 5.0, 6.0), 10),
+                    ]
+                )
+            )
+            gyroscope.write_bytes(
+                wrapped_log(
+                    [
+                        ("entry", 2, (7.0, 8.0, 9.0), 20),
+                    ]
+                )
+            )
+            self.assertEqual(
+                [
+                    entry.timestamp
+                    for entry in load_entries([acceleration, gyroscope])
+                ],
+                [10, 20, 30],
+            )
+
+    def test_generated_schema_keeps_sensor_in_header_only(self):
+        self.assertIsNotNone(
+            sensor_log_pb2.SensorLogHeader.DESCRIPTOR.fields_by_name.get(
+                "sensor"
+            )
+        )
+        self.assertNotIn(
+            "sensor", sensor_log_pb2.SensorLogEntry.DESCRIPTOR.fields_by_name
+        )
+        self.assertIn(
+            "entries", sensor_log_pb2.SensorLogFile.DESCRIPTOR.fields_by_name
+        )
 
 
 class SensorRequestTests(unittest.TestCase):
@@ -209,7 +286,9 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(stub.status_calls[0][1], 1.5)
         self.assertEqual([call[0].target for call in stub.sensor_calls], [0, 1])
         self.assertEqual([call[1] for call in stub.sensor_calls], [1.5, 1.5])
-        self.assertIn("Actual replay time:", progress_output.getvalue())
+        self.assertIn("Actual replay time", progress_output.getvalue())
+        self.assertIn("2 sensor commands accepted", progress_output.getvalue())
+        self.assertIn("0 command(s) dropped", progress_output.getvalue())
         self.assertEqual(
             emulator.channel_arguments, [("grpc.enable_retries", 0)]
         )
@@ -268,10 +347,15 @@ class ReplayTests(unittest.TestCase):
                     FAKE_CONTROLLER_PB2,
                     lambda _: stub,
                 ),
-            ), redirect_stderr(io.StringIO()), self.assertRaisesRegex(
+            ), redirect_stderr(
+                io.StringIO()
+            ) as summary, self.assertRaisesRegex(
                 ReplayError, expected
             ):
                 replay(entries, speed=1_000_000_000)
+            if stub.fail_after is not None:
+                self.assertIn("1 command(s) dropped", summary.getvalue())
+                self.assertIn("0 not attempted", summary.getvalue())
             self.assertTrue(emulator.channel.closed)
 
 

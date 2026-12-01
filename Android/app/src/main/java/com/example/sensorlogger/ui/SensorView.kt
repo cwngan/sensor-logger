@@ -40,8 +40,10 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
     val streamingEnabled by viewModel.streamingEnabled.collectAsState()
     val connectedHost by viewModel.telnetHost.collectAsState()
     val connectedPort by viewModel.telnetPort.collectAsState()
+    val latestCaptureDurationMs by viewModel.latestCaptureDurationMs.collectAsState()
     var host by remember { mutableStateOf(connectedHost) }
     var port by remember { mutableStateOf(connectedPort) }
+    var captureDurationSeconds by remember { mutableStateOf("10") }
     val captureStartTimestamp = accelerometerRecords.firstOrNull()?.timestamp ?: 0L
     val readingCountsBySecond = accelerometerRecords
         .groupingBy { (it.timestamp - captureStartTimestamp) / 1_000_000_000L }
@@ -53,7 +55,7 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = "Sensor readings",
@@ -62,6 +64,9 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
         Text(text = "Accelerometer: ${accelerometerRecords.size} records buffered")
         Text(text = "Gyroscope: ${gyroscopeRecords.size} records buffered")
         Text(text = "Magnetometer: ${magnetometerRecords.size} records buffered")
+        latestCaptureDurationMs?.let { durationMs ->
+            Text(text = "Latest capture duration: ${"%.2f".format(durationMs / 1000.0)} seconds")
+        }
         Text(text = "Readings per second")
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -85,12 +90,21 @@ fun SensorView(viewModel: SensorViewModel, modifier: Modifier = Modifier) {
         Button(onClick = { viewModel.connectTelnet(host, port) }) {
             Text("Connect to emulator")
         }
+        OutlinedTextField(
+            value = captureDurationSeconds,
+            onValueChange = { captureDurationSeconds = it.filter(Char::isDigit) },
+            label = { Text("Capture duration (seconds)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(onClick = { viewModel.startMotionSensor() }) {
-                Text("Restart capturing")
+            Button(onClick = {
+                viewModel.startMotionSensor(captureDurationSeconds.toIntOrNull() ?: 0)
+            }) {
+                Text("Start timed capture")
             }
             Button(onClick = viewModel::stopMotionSensor) {
                 Text("Stop capturing")

@@ -100,7 +100,9 @@ def decode_stream(stream: BinaryIO, source: str = "input") -> list[Entry]:
             raise ReplayError("SensorLogFile has no header")
         sensor = sensor_log_file.header.sensor
         if sensor not in SENSOR_TARGETS:
-            raise ReplayError(f"Unsupported or missing sensor enum in header: {sensor}")
+            raise ReplayError(
+                f"Unsupported or missing sensor enum in header: {sensor}"
+            )
         for record in sensor_log_file.entries:
             entries.append(_entry_from_record(record, sensor))
     except ReplayError as exc:
@@ -310,9 +312,13 @@ def main(argv: list[str] | None = None) -> int:
     radio_control = args.wifi is not None or args.bluetooth is not None
     if radio_control:
         if args.files:
-            parser.error("sensor log files cannot be combined with radio controls")
+            parser.error(
+                "sensor log files cannot be combined with radio controls"
+            )
         if args.emulator:
-            parser.error("--emulator applies to sensor replay; use --device for radio controls")
+            parser.error(
+                "--emulator applies to sensor replay; use --device for radio controls"
+            )
         try:
             device_name = set_radio_states(
                 wifi=None if args.wifi is None else args.wifi == "on",
@@ -333,11 +339,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Set {' and '.join(changes)} for {device_name}")
         return 0
     if args.device or args.netsim_ini:
-        parser.error("--device and --netsim-ini require --wifi and/or --bluetooth")
+        parser.error(
+            "--device and --netsim-ini require --wifi and/or --bluetooth"
+        )
     if not args.files:
-        parser.error("provide sensor log files or use --wifi/--bluetooth radio controls")
+        parser.error(
+            "provide sensor log files or use --wifi/--bluetooth radio controls"
+        )
     try:
         entries = load_entries(args.files)
+        print(
+            f"Captured time: {(entries[-1].timestamp - entries[0].timestamp)/1_000_000_000}"
+        )
         count = replay(
             entries,
             speed=args.speed,

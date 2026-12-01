@@ -2,6 +2,7 @@ package com.example.sensorlogger.viewmodel
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
@@ -10,6 +11,8 @@ import com.example.sensorlogger.SensorLog
 import com.example.sensorlogger.sensormanagers.MotionSensorManager
 import com.example.sensorlogger.telnet.TelnetClient
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +44,10 @@ class SensorViewModel @Inject constructor(
     val telnetPort: StateFlow<String> = _telnetPort.asStateFlow()
 
     private var telnetClient = TelnetClient(DEFAULT_HOST, DEFAULT_PORT)
+    private var captureJob: Job? = null
+    private var captureStartedAtMs: Long? = null
+    private val _latestCaptureDurationMs = MutableStateFlow<Long?>(null)
+    val latestCaptureDurationMs: StateFlow<Long?> = _latestCaptureDurationMs.asStateFlow()
 
     init {
         connectTelnet(DEFAULT_HOST, DEFAULT_PORT.toString())
@@ -74,19 +81,41 @@ class SensorViewModel @Inject constructor(
         }
     }
 
-    fun startMotionSensor() {
-        viewModelScope.launch {
+    fun startMotionSensor(durationSeconds: Int) {
+        if (durationSeconds <= 0) {
+            _telnetResponse.value = "Capture duration must be greater than zero seconds"
+            return
+        }
+
+        captureJob?.cancel()
+        captureJob = viewModelScope.launch {
+            motionSensorManager.clearReadings()
             motionSensorManager.start()
+            captureStartedAtMs = SystemClock.elapsedRealtime()
+            _latestCaptureDurationMs.value = null
             if (_streamingEnabled.value) {
                 motionSensorManager.startStreaming(telnetClient)
             }
+            delay(durationSeconds * 1_000L)
+            motionSensorManager.stop()
+            finishCaptureDuration()
+            captureJob = null
         }
     }
 
     fun stopMotionSensor() {
+        captureJob?.cancel()
+        captureJob = null
         viewModelScope.launch {
             motionSensorManager.stop()
+            finishCaptureDuration()
         }
+    }
+
+    private fun finishCaptureDuration() {
+        val startedAt = captureStartedAtMs ?: return
+        _latestCaptureDurationMs.value = SystemClock.elapsedRealtime() - startedAt
+        captureStartedAtMs = null
     }
 
     fun exportSensorData(context: Context, sensorType: SensorLog.SensorType): Intent {
